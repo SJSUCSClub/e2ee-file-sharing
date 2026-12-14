@@ -62,6 +62,58 @@ pub fn get_user_info(
     Ok((kp, encoded_password, user_id))
 }
 
+pub fn request_secrets(
+    server_url: &str,
+    email: &str,
+    password: &str,
+    disk_key_path: &Path,
+) -> Result<(), Box<dyn Error>> {
+    if disk_key_path.join(email).exists() {
+        return Err("This email has already been registered on this machine")?;
+    }
+
+    let personal_key = PersonalKey::derive(email, password);
+    let encoded_password = BASE64_URL_SAFE.encode(personal_key.hash().to_vec());
+    
+    let client = reqwest::blocking::Client::new();
+    let resp = client
+        .get(format!(
+            "{server_url}/api/v1/request-secrets?user_email={email}&user_password_hash={encoded_password}",
+        ))
+        .send()?;
+    if !resp.status().is_success() {
+        return Err(Box::from(format!(
+            "Server responded to secrets forwarding request with:\nStatus: {}\nResponse: {}",
+            resp.status(),
+            resp.text()?
+        )));
+    }
+    let forward_session_resp: ForwardSession = resp.json()?;
+
+    eprintln!("Forward Session: {}\nSupply secrets on the old device, confirm the numbers are equal, then accept secrets on this device.", forward_session_resp.forward_session);
+
+    Ok(())
+}
+
+pub fn supply_secrets(
+    server_url: &str,
+    email: &str,
+    password: &str,
+    disk_key_path: &Path,
+) -> Result<(), Box<dyn Error>> {
+    let (kp, encoded_password, user_id) = get_user_info(server_url, email, password, disk_key_path)?;
+
+    // ask server for this user's respective ForwardSession. Should there not be one, exit
+
+    // If there is one, the server should send it back here so it can be displayed here
+
+    // Now the ForwardSession is being displayed here, and also the New Device is showing it. Here, wait on the user to confirm the displayed numbers are the same (y/N).
+
+
+
+    Ok(())
+}
+
 /// Register a new user
 ///
 /// # Arguments

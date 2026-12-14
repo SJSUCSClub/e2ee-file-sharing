@@ -10,10 +10,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE, Engine as _};
-use corelib::server::{make_salt, salt_password};
+use corelib::{client::DiskKeys, server::{make_salt, salt_password}};
 use models::*;
+use rand::RngExt;
 use serde::Deserialize;
-use std::cell::RefCell;
+use utoipa::ToSchema;
+use std::{cell::RefCell, collections::HashMap, sync::Mutex};
 use std::sync::Arc;
 use tokio::{
     fs::OpenOptions,
@@ -43,6 +45,14 @@ pub(crate) struct HandlerState {
     pub tx: Sender<DatabaseCommand>,
     pub upload_directory: String,
     pub new_db: Arc<Box<dyn Fn() -> Database + Send + Sync>>,
+    // TODO: MyWrapper : HashMap<i64, (u32, Option<DiskKeys>)>, then impl Drop for that for zeroing out. then add zeroing out code to deletion and stuff too.
+    pub secrets_sharing : Arc<Mutex<HashMap<i64, (u32, Option<DiskKeys>)>>> // user_id -> (forward_session, secret)
+}
+
+impl Drop for HandlerState {
+    fn drop(&mut self) {
+        self.secrets_sharing.clear_poison();
+    }
 }
 
 impl HandlerState {
@@ -169,6 +179,44 @@ pub(crate) async fn user_auth(
         .extensions_mut()
         .insert(UserAuthExtension { user_id });
     next.run(request).await
+}
+
+// ==============================
+// Secrets Forwarding
+// ==============================
+
+#[derive(utoipa::IntoParams, Deserialize, Debug)]
+#[into_params(style=Form, parameter_in = Query)]
+pub(crate) struct PasswordHash1QueryParam {
+    email : String,
+    passwordhash1: [u8; 32],
+}
+
+/// Request secrets
+#[utoipa::path(
+    post,
+    path = "/api/v1/request-secrets",
+    tag = "Secrets Forwarding",
+    responses(
+        (status=OK, body=u32, description=""),
+        (status=BAD_REQUEST, description="Evil response"), // TODO: delete
+        (status=UNAUTHORIZED, description="User email and password do not match records")
+    )
+)]
+pub(crate) async fn request_secrets(
+    Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
+    State(st): State<HandlerState>,
+) -> impl IntoResponse {
+
+    let mut rng = rand::rng();
+    let forward_session = rng.random::<u32>();
+
+    {
+        let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
+        secrets_table.insert(user_id, (forward_session, None));
+    }
+
+    (StatusCode::OK, Json(ForwardSession{ forward_session })).into_response()
 }
 
 // ==============================
@@ -925,7 +973,7 @@ mod tests {
     use http_body_util::BodyExt;
     use rusqlite::params;
     use serde_json::{from_slice, json};
-    use std::sync::atomic::AtomicUsize;
+    use std::{hash::Hash, sync::atomic::AtomicUsize};
     use std::{fs, vec};
     use tower::{Service, ServiceExt};
 
@@ -992,6 +1040,7 @@ mod tests {
             tx,
             upload_directory: upload_directory.to_string(),
             new_db: Arc::new(Box::new(move || Database::open(&db_path).unwrap())),
+            secrets_sharing: Arc::new(Mutex::new(HashMap::new()))
         };
 
         (db_for_test_harness, state)

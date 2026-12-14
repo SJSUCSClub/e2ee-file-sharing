@@ -12,6 +12,7 @@ use rsa::{
 use rsa::{RsaPrivateKey, RsaPublicKey, pkcs8};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, digest::generic_array::GenericArray};
+use utoipa::ToSchema;
 
 /// AES-256 key size in bytes. Same as [Aes256Gcm::key_size].
 const PERSONAL_KEY_LEN: usize = 32;
@@ -145,7 +146,7 @@ impl PkKeyPair {
 }
 
 /// On-disk storage format.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct DiskKeys {
     nonce: Vec<u8>,        // 12 bytes
     pk_pub: String,        // pem

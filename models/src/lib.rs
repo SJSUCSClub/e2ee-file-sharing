@@ -61,7 +61,6 @@ pub struct UserWithKey {
     /// Base64 encoded key
     pub key: String,
 }
-
 #[derive(utoipa::ToSchema, Serialize, Deserialize, Debug)]
 pub struct UserWithKeyAndPassword {
     /// user email
@@ -101,4 +100,10 @@ pub struct Group {
 #[derive(utoipa::ToSchema, Deserialize, Serialize, Debug)]
 pub struct Groups {
     pub groups: Vec<Group>,
+}
+
+#[derive(utoipa::ToSchema, Serialize, Deserialize, Debug)]
+pub struct ForwardSession {
+    /// the id of the user, guaranteed to be unique
+    pub forward_session: u32,
 }
