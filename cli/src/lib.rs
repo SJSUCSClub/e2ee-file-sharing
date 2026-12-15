@@ -147,6 +147,35 @@ pub fn supply_secrets(
     Ok(())
 }
 
+pub fn accept_secrets(
+    server_url: &str,
+    email: &str,
+    password: &str,
+    disk_key_path: &Path,
+) -> Result<(), Box<dyn Error>> {
+    let personal_key = PersonalKey::derive(email, password);
+    let encoded_password = BASE64_URL_SAFE.encode(personal_key.hash().to_vec());
+    
+    let client = reqwest::blocking::Client::new();
+    let resp = client
+        .post(format!(
+            "{server_url}/api/v1/accept-secrets?user_email={email}&user_password_hash={encoded_password}",
+        ))
+        .send()?;
+    if !resp.status().is_success() {
+        return Err(Box::from(format!(
+            "Server responded to request secrets with:\nStatus: {}\nResponse: {}",
+            resp.status(),
+            resp.text()?
+        )));
+    }
+    let disk_keys: DiskKeys = resp.json()?;
+
+    let bytes = postcard::to_stdvec(&disk_keys)?.to_vec();
+    fs::write(disk_key_path.join(email), bytes)?;
+    Ok(())
+}
+
 /// Register a new user
 ///
 /// # Arguments

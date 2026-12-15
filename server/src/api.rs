@@ -294,6 +294,40 @@ pub(crate) async fn supply_secrets(
     }
 }
 
+/// Accept secrets
+#[utoipa::path(
+    post,
+    path = "/api/v1/accept-secrets",
+    tag = "Secrets Forwarding",
+    responses(
+        (status=OK, body=u32, description=""),
+        (status=BAD_REQUEST, description="Evil response"),
+        (status=UNAUTHORIZED, description="User email and password do not match records"),
+    ),
+    params(
+        UserAuth
+    )
+)]
+pub(crate) async fn accept_secrets(
+    Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
+    State(st): State<HandlerState>,
+) -> impl IntoResponse {
+    {
+        let secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
+        if secrets_table.contains_key(&user_id) {
+            if let Some((_, disk_keys_o)) = secrets_table.get(&user_id) {
+                if let Some(disk_keys) = disk_keys_o {
+                    return (StatusCode::OK, Json(disk_keys)).into_response();
+                }
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            return StatusCode::CONFLICT.into_response();
+        } else {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+    }
+}
+
 // ==============================
 // Rate Limiting
 // ==============================

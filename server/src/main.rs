@@ -112,6 +112,7 @@ async fn main() {
         .routes(routes!(api::request_secrets))
         .routes(routes!(api::supply_secrets_init))
         .routes(routes!(api::supply_secrets))
+        .routes(routes!(api::accept_secrets))
         .with_state(state.clone())
         .split_for_parts();
 
