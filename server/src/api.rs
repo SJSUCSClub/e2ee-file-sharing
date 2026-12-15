@@ -15,6 +15,7 @@ use models::*;
 use rand::RngExt;
 use serde::Deserialize;
 use utoipa::ToSchema;
+use zeroize::Zeroize;
 use std::{cell::RefCell, collections::HashMap, sync::Mutex};
 use std::sync::Arc;
 use tokio::{
@@ -45,14 +46,7 @@ pub(crate) struct HandlerState {
     pub tx: Sender<DatabaseCommand>,
     pub upload_directory: String,
     pub new_db: Arc<Box<dyn Fn() -> Database + Send + Sync>>,
-    // TODO: MyWrapper : HashMap<i64, (u32, Option<DiskKeys>)>, then impl Drop for that for zeroing out. then add zeroing out code to deletion and stuff too.
     pub secrets_sharing : Arc<Mutex<HashMap<i64, (u32, Option<DiskKeys>)>>> // user_id -> (forward_session, secret)
-}
-
-impl Drop for HandlerState {
-    fn drop(&mut self) {
-        self.secrets_sharing.clear_poison();
-    }
 }
 
 impl HandlerState {
@@ -313,11 +307,14 @@ pub(crate) async fn accept_secrets(
     State(st): State<HandlerState>,
 ) -> impl IntoResponse {
     {
-        let secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
+        let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
         if secrets_table.contains_key(&user_id) {
-            if let Some((_, disk_keys_o)) = secrets_table.get(&user_id) {
+            if let Some((_, disk_keys_o)) = secrets_table.get_mut(&user_id) {
                 if let Some(disk_keys) = disk_keys_o {
-                    return (StatusCode::OK, Json(disk_keys)).into_response();
+                    let response = (StatusCode::OK, Json(disk_keys)).into_response();
+                    disk_keys_o.zeroize();
+                    secrets_table.remove(&user_id);
+                    return response;
                 }
                 return StatusCode::BAD_REQUEST.into_response();
             }

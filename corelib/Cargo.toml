@@ -12,3 +12,4 @@ sha2 = "0.10.8"
 rand = "0.8.0"
 utoipa = "5.3.1"
 serde_json = "1.0.140"
+zeroize = { version = "1.9.2", features = ["derive"] }
