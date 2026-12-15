@@ -211,7 +211,17 @@ impl DiskKeys {
             pkpriv: DecodePrivateKey::from_pkcs8_pem(&String::from_utf8(buffer).unwrap()).unwrap(),
         }
     }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "nonce": self.nonce,
+            "pk_pub": &self.pk_pub,
+            "pk_priv_prot": &self.pk_priv_prot,
+        })
+    }
 }
+
+
 
 // In-memory only
 #[derive(PartialEq, Eq, Debug)]

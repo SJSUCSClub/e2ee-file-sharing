@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use cli::{download, get_user_info, register, upload};
+use cli::{accept_secrets, download, get_user_info, register, request_secrets, supply_secrets, upload};
 use rpassword::read_password;
 use std::{
     env,
@@ -59,6 +59,10 @@ enum Subcommands {
         #[arg(short, long)]
         stdin: bool,
     },
+
+    RequestSecrets,
+    SupplySecrets,
+    AcceptSecrets,
 }
 
 // User-facing output should go in stderr, since the user
@@ -98,14 +102,21 @@ fn main() {
         read_password().unwrap()
     });
 
-    // register is a special case that we need to handle
-    // before the others since the user SHOULDN'T exist yet
+    // special cases: register & secrets forwarding on new device
     if let Subcommands::Register {} = args.command {
         if let Err(e) = register(SERVER_URL, &args.email, &password, disk_key_path) {
             eprintln!("Failed to register: {e}");
         } else {
             eprintln!("Registration successful!");
         }
+        return;
+    }
+    if let Subcommands::RequestSecrets = args.command {
+        request_secrets(SERVER_URL, &args.email, &password, disk_key_path).unwrap();
+        return;
+    }
+    if let Subcommands::AcceptSecrets = args.command {
+        accept_secrets(SERVER_URL, &args.email, &password, &disk_key_path).unwrap();
         return;
     }
 
@@ -170,7 +181,16 @@ fn main() {
                 }
                 Err(e) => eprintln!("Failed to upload file: {e}"),
             }
-        }
+        },
+        Subcommands::RequestSecrets => {
+            unreachable!()
+        },
+        Subcommands::SupplySecrets => {
+            supply_secrets(SERVER_URL, &args.email, &password, disk_key_path).unwrap();
+        },
+        Subcommands::AcceptSecrets => {
+            unreachable!()
+        },
         Subcommands::Register {} => unreachable!(),
     }
 }

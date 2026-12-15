@@ -16,6 +16,7 @@ use reqwest::StatusCode;
 use rpassword::read_password;
 use rsa::pkcs8::DecodePublicKey;
 use serde::Serialize;
+use serde_json::json;
 use tungstenite::{Bytes, Message, Utf8Bytes};
 
 /// Decrypts the user's private key and fetches their user info from the server
@@ -127,13 +128,11 @@ pub fn supply_secrets(
     io::stdin().read_exact(&mut inp).unwrap();
 
     if inp[0] == b'y' || inp[0] == b'Y' {
-        let json = serde_json::to_vec(&disk_keys)?;
-
         let resp = client
         .post(format!(
             "{server_url}/api/v1/supply-secrets?user_email={email}&user_password_hash={encoded_password}",
         ))
-        .json(&json)
+        .json(&disk_keys.to_json())
         .send()?;
         if !resp.status().is_success() {
             return Err(Box::from(format!(
@@ -172,6 +171,9 @@ pub fn accept_secrets(
     let disk_keys: DiskKeys = resp.json()?;
 
     let bytes = postcard::to_stdvec(&disk_keys)?.to_vec();
+
+    eprintln!("tmp: {:?}", bytes);
+
     fs::write(disk_key_path.join(email), bytes)?;
     Ok(())
 }
