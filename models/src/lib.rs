@@ -104,6 +104,5 @@ pub struct Groups {
 
 #[derive(utoipa::ToSchema, Serialize, Deserialize, Debug)]
 pub struct ForwardSession {
-    /// the id of the user, guaranteed to be unique
     pub forward_session: u32,
 }

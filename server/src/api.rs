@@ -199,8 +199,12 @@ pub(crate) struct PasswordHash1QueryParam {
     tag = "Secrets Forwarding",
     responses(
         (status=OK, body=u32, description=""),
-        (status=BAD_REQUEST, description="Evil response"), // TODO: delete
+        (status=BAD_REQUEST, description="There is already another device request this users' secrets. Finish that forward session first, then perform another forward session with this device."),
+        (status=CONFLICT, description="Secrets for this user have already been supplied, use accept secrets to acquire them."),
         (status=UNAUTHORIZED, description="User email and password do not match records")
+    ),
+    params(
+        UserAuth
     )
 )]
 pub(crate) async fn request_secrets(
@@ -213,10 +217,81 @@ pub(crate) async fn request_secrets(
 
     {
         let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
+        if let Some((forward_session, disk_keys)) = secrets_table.get(&user_id) {
+            if disk_keys.is_some() {
+                return StatusCode::CONFLICT.into_response()
+            } else {
+                return StatusCode::BAD_REQUEST.into_response()
+            }
+        }
         secrets_table.insert(user_id, (forward_session, None));
     }
 
     (StatusCode::OK, Json(ForwardSession{ forward_session })).into_response()
+}
+
+/// Supply secrets (confirmation)
+#[utoipa::path(
+    post,
+    path = "/api/v1/supply-secrets-init",
+    tag = "Secrets Forwarding",
+    responses(
+        (status=OK, body=u32, description=""),
+        (status=CONFLICT, description="The keys for this user have already been supplied"),
+        (status=UNAUTHORIZED, description="User email and password do not match records"),
+    ),
+    params(
+        UserAuth
+    )
+)]
+pub(crate) async fn supply_secrets_init(
+    Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
+    State(st): State<HandlerState>,
+) -> impl IntoResponse {
+    {
+        let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
+        if let Some((forward_session, disk_keys)) = secrets_table.get(&user_id) {
+            if disk_keys.is_some() {
+                return StatusCode::CONFLICT.into_response()
+            }
+            return (StatusCode::OK, Json(ForwardSession{ forward_session: *forward_session })).into_response()
+        } else {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+    }
+}
+
+/// Supply secrets
+#[utoipa::path(
+    post,
+    path = "/api/v1/supply-secrets",
+    tag = "Secrets Forwarding",
+    responses(
+        (status=OK, body=u32, description=""),
+        (status=BAD_REQUEST, description="Evil response"),
+        (status=UNAUTHORIZED, description="User email and password do not match records"),
+    ),
+    params(
+        UserAuth
+    )
+)]
+pub(crate) async fn supply_secrets(
+    Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
+    State(st): State<HandlerState>,
+    Json(disk_keys): Json<DiskKeys>,
+) -> impl IntoResponse {
+    {
+        let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
+        if secrets_table.contains_key(&user_id) {
+            if secrets_table.get(&user_id).unwrap().1.is_some() {
+                return StatusCode::CONFLICT.into_response();
+            }
+            secrets_table.insert(user_id, (u32::MAX, Some(disk_keys)));
+            return StatusCode::OK.into_response();
+        } else {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+    }
 }
 
 // ==============================

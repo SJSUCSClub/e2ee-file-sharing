@@ -15,6 +15,7 @@ use models::*;
 use reqwest::StatusCode;
 use rpassword::read_password;
 use rsa::pkcs8::DecodePublicKey;
+use serde::Serialize;
 use tungstenite::{Bytes, Message, Utf8Bytes};
 
 /// Decrypts the user's private key and fetches their user info from the server
@@ -77,13 +78,13 @@ pub fn request_secrets(
     
     let client = reqwest::blocking::Client::new();
     let resp = client
-        .get(format!(
+        .post(format!(
             "{server_url}/api/v1/request-secrets?user_email={email}&user_password_hash={encoded_password}",
         ))
         .send()?;
     if !resp.status().is_success() {
         return Err(Box::from(format!(
-            "Server responded to secrets forwarding request with:\nStatus: {}\nResponse: {}",
+            "Server responded to request secrets with:\nStatus: {}\nResponse: {}",
             resp.status(),
             resp.text()?
         )));
@@ -102,14 +103,46 @@ pub fn supply_secrets(
     disk_key_path: &Path,
 ) -> Result<(), Box<dyn Error>> {
     let (kp, encoded_password, user_id) = get_user_info(server_url, email, password, disk_key_path)?;
+    let personal_key = PersonalKey::derive(email, password);
+    let disk_keys = DiskKeys::new(&personal_key, &kp);
 
-    // ask server for this user's respective ForwardSession. Should there not be one, exit
+    let client = reqwest::blocking::Client::new();
+    let resp = client
+        .post(format!(
+            "{server_url}/api/v1/supply-secrets-init?user_email={email}&user_password_hash={encoded_password}",
+        ))
+        .send()?;
+    if !resp.status().is_success() {
+        return Err(Box::from(format!(
+            "Server responded to supply secrets with:\nStatus: {}\nResponse: {}",
+            resp.status(),
+            resp.text()?
+        )));
+    }
+    let forward_session_resp: ForwardSession = resp.json()?;
 
-    // If there is one, the server should send it back here so it can be displayed here
+    eprintln!("Forward session: {}. Confirm the displayed numbers are the same (y/N)", forward_session_resp.forward_session);
+    io::stdout().flush().unwrap();
+    let mut inp = [b'n'];
+    io::stdin().read_exact(&mut inp).unwrap();
 
-    // Now the ForwardSession is being displayed here, and also the New Device is showing it. Here, wait on the user to confirm the displayed numbers are the same (y/N).
+    if inp[0] == b'y' || inp[0] == b'Y' {
+        let json = serde_json::to_vec(&disk_keys)?;
 
-
+        let resp = client
+        .post(format!(
+            "{server_url}/api/v1/supply-secrets?user_email={email}&user_password_hash={encoded_password}",
+        ))
+        .json(&json)
+        .send()?;
+        if !resp.status().is_success() {
+            return Err(Box::from(format!(
+                "Server responded to supply secrets with:\nStatus: {}\nResponse: {}",
+                resp.status(),
+                resp.text()?
+            )));
+        }
+    }
 
     Ok(())
 }

@@ -146,7 +146,7 @@ impl PkKeyPair {
 }
 
 /// On-disk storage format.
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct DiskKeys {
     nonce: Vec<u8>,        // 12 bytes
     pk_pub: String,        // pem
