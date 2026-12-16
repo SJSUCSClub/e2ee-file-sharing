@@ -102,7 +102,8 @@ pub struct Groups {
     pub groups: Vec<Group>,
 }
 
-#[derive(utoipa::ToSchema, Serialize, Deserialize, Debug)]
-pub struct ForwardSession {
-    pub forward_session: u32,
+#[derive(utoipa::ToSchema, Serialize, Deserialize, Debug, utoipa::IntoParams)]
+#[into_params(style=Form, parameter_in = Query)]
+pub struct ForwardSessionId {
+    pub id: u32,
 }

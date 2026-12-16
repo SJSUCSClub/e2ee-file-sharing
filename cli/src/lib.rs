@@ -90,9 +90,9 @@ pub fn request_secrets(
             resp.text()?
         )));
     }
-    let forward_session_resp: ForwardSession = resp.json()?;
+    let forward_session_id  = resp.json::<ForwardSessionId>()?.id;
 
-    eprintln!("Forward Session: {}\nSupply secrets on the old device, confirm the numbers are equal, then accept secrets on this device.", forward_session_resp.forward_session);
+    eprintln!("Forward Session: {}\nSupply secrets on the old device, confirm the numbers are equal, then accept secrets on this device.", forward_session_id);
 
     Ok(())
 }
@@ -120,9 +120,9 @@ pub fn supply_secrets(
             resp.text()?
         )));
     }
-    let forward_session_resp: ForwardSession = resp.json()?;
+    let forward_session_id = resp.json::<ForwardSessionId>()?.id;
 
-    eprintln!("Forward session: {}. Confirm the displayed numbers are the same (y/N)", forward_session_resp.forward_session);
+    eprintln!("Forward session: {}. Confirm the displayed numbers are the same (y/N)", forward_session_id);
     io::stdout().flush().unwrap();
     let mut inp = [b'n'];
     io::stdin().read_exact(&mut inp).unwrap();
@@ -130,7 +130,7 @@ pub fn supply_secrets(
     if inp[0] == b'y' || inp[0] == b'Y' {
         let resp = client
         .post(format!(
-            "{server_url}/api/v1/supply-secrets?user_email={email}&user_password_hash={encoded_password}",
+            "{server_url}/api/v1/supply-secrets?user_email={email}&user_password_hash={encoded_password}&id={forward_session_id}",
         ))
         .json(&disk_keys.to_json())
         .send()?;

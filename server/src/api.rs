@@ -46,7 +46,7 @@ pub(crate) struct HandlerState {
     pub tx: Sender<DatabaseCommand>,
     pub upload_directory: String,
     pub new_db: Arc<Box<dyn Fn() -> Database + Send + Sync>>,
-    pub secrets_sharing : Arc<Mutex<HashMap<i64, (u32, Option<DiskKeys>)>>> // user_id -> (forward_session, secret)
+    pub secrets_sharing : Arc<Mutex<HashMap<i64, ForwardSession>>> // user_id -> (forward_session, secret)
 }
 
 impl HandlerState {
@@ -66,6 +66,11 @@ impl HandlerState {
             callback(&db)
         })
     }
+}
+
+pub(crate) struct ForwardSession {
+    pub id : u32,
+    pub disk_keys : Option<DiskKeys>
 }
 
 // task thread that manages a connection
@@ -179,13 +184,6 @@ pub(crate) async fn user_auth(
 // Secrets Forwarding
 // ==============================
 
-#[derive(utoipa::IntoParams, Deserialize, Debug)]
-#[into_params(style=Form, parameter_in = Query)]
-pub(crate) struct PasswordHash1QueryParam {
-    email : String,
-    passwordhash1: [u8; 32],
-}
-
 /// Request secrets
 #[utoipa::path(
     post,
@@ -207,21 +205,21 @@ pub(crate) async fn request_secrets(
 ) -> impl IntoResponse {
 
     let mut rng = rand::rng();
-    let forward_session = rng.random::<u32>();
+    let forward_session_id = rng.random::<u32>();
 
     {
         let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
-        if let Some((forward_session, disk_keys)) = secrets_table.get(&user_id) {
-            if disk_keys.is_some() {
+        if let Some(forward_session) = secrets_table.get(&user_id) {
+            if forward_session.disk_keys.is_some() {
                 return StatusCode::CONFLICT.into_response()
             } else {
                 return StatusCode::BAD_REQUEST.into_response()
             }
         }
-        secrets_table.insert(user_id, (forward_session, None));
+        secrets_table.insert(user_id, ForwardSession { id: forward_session_id, disk_keys: None });
     }
 
-    (StatusCode::OK, Json(ForwardSession{ forward_session })).into_response()
+    (StatusCode::OK, Json(ForwardSessionId{ id: forward_session_id })).into_response()
 }
 
 /// Supply secrets (confirmation)
@@ -243,12 +241,12 @@ pub(crate) async fn supply_secrets_init(
     State(st): State<HandlerState>,
 ) -> impl IntoResponse {
     {
-        let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
-        if let Some((forward_session, disk_keys)) = secrets_table.get(&user_id) {
-            if disk_keys.is_some() {
+        let secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
+        if let Some(forward_session) = secrets_table.get(&user_id) {
+            if forward_session.disk_keys.is_some() {
                 return StatusCode::CONFLICT.into_response()
             }
-            return (StatusCode::OK, Json(ForwardSession{ forward_session: *forward_session })).into_response()
+            return (StatusCode::OK, Json(ForwardSessionId{ id: forward_session.id })).into_response()
         } else {
             return StatusCode::NOT_FOUND.into_response();
         }
@@ -272,15 +270,19 @@ pub(crate) async fn supply_secrets_init(
 pub(crate) async fn supply_secrets(
     Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
     State(st): State<HandlerState>,
+    Query(forward_session_id): Query<ForwardSessionId>,
     Json(disk_keys): Json<DiskKeys>,
 ) -> impl IntoResponse {
     {
         let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
         if secrets_table.contains_key(&user_id) {
-            if secrets_table.get(&user_id).unwrap().1.is_some() {
+            if secrets_table.get(&user_id).unwrap().id != forward_session_id.id {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            if secrets_table.get(&user_id).unwrap().disk_keys.is_some() {
                 return StatusCode::CONFLICT.into_response();
             }
-            secrets_table.insert(user_id, (u32::MAX, Some(disk_keys)));
+            secrets_table.insert(user_id, ForwardSession { id: u32::MAX, disk_keys: Some(disk_keys) });
             return StatusCode::OK.into_response();
         } else {
             return StatusCode::NOT_FOUND.into_response();
@@ -309,7 +311,7 @@ pub(crate) async fn accept_secrets(
     {
         let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
         if secrets_table.contains_key(&user_id) {
-            if let Some((_, disk_keys_o)) = secrets_table.get_mut(&user_id) {
+            if let Some(ForwardSession { id: _, disk_keys: disk_keys_o }) = secrets_table.get_mut(&user_id) {
                 if let Some(disk_keys) = disk_keys_o {
                     let response = (StatusCode::OK, Json(disk_keys)).into_response();
                     disk_keys_o.zeroize();
