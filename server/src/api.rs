@@ -190,9 +190,8 @@ pub(crate) async fn user_auth(
     path = "/api/v1/request-secrets",
     tag = "Secrets Forwarding",
     responses(
-        (status=OK, body=u32, description=""),
-        (status=BAD_REQUEST, description="There is already another device request this users' secrets. Finish that forward session first, then perform another forward session with this device."),
-        (status=CONFLICT, description="Secrets for this user have already been supplied, use accept secrets to acquire them."),
+        (status=OK, body=ForwardSessionId, description="Forwarding Session ID"),
+        (status=CONFLICT, description="A Forwarding Session has already been started for this user"),
         (status=UNAUTHORIZED, description="User email and password do not match records")
     ),
     params(
@@ -209,12 +208,8 @@ pub(crate) async fn request_secrets(
 
     {
         let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
-        if let Some(forward_session) = secrets_table.get(&user_id) {
-            if forward_session.disk_keys.is_some() {
-                return StatusCode::CONFLICT.into_response()
-            } else {
-                return StatusCode::BAD_REQUEST.into_response()
-            }
+        if secrets_table.get(&user_id).is_some() {
+            return (StatusCode::CONFLICT, "A Forwarding Session has already been started for this user").into_response()
         }
         secrets_table.insert(user_id, ForwardSession { id: forward_session_id, disk_keys: None });
     }
@@ -228,13 +223,16 @@ pub(crate) async fn request_secrets(
     path = "/api/v1/supply-secrets",
     tag = "Secrets Forwarding",
     responses(
-        (status=OK, body=u32, description=""),
-        (status=BAD_REQUEST, description="Evil response"),
-        (status=UNAUTHORIZED, description="User email and password do not match records"),
+        (status=OK, description=""),
+        (status=NOT_FOUND, description="No or invalid Forward Session ID"),
+        (status=CONFLICT, description="Secrets for this Forwarding Session have already been supplied"),
+        (status=UNAUTHORIZED, description="User email and password do not match records")
     ),
     params(
-        UserAuth
-    )
+        UserAuth,
+        ForwardSessionId
+    ),
+    request_body=DiskKeys
 )]
 pub(crate) async fn supply_secrets(
     Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
@@ -247,15 +245,15 @@ pub(crate) async fn supply_secrets(
         if secrets_table.contains_key(&user_id) {
             let table_forward_session_id = secrets_table.get(&user_id).unwrap().id;
             if table_forward_session_id != forward_session_id.id {
-                return StatusCode::BAD_REQUEST.into_response();
+                return (StatusCode::NOT_FOUND, "Invalid Forwarding Session ID").into_response();
             }
             if secrets_table.get(&user_id).unwrap().disk_keys.is_some() {
-                return StatusCode::CONFLICT.into_response();
+                return (StatusCode::CONFLICT, "Secrets for this Forwarding Session have already been supplied").into_response();
             }
             secrets_table.insert(user_id, ForwardSession { id: table_forward_session_id, disk_keys: Some(disk_keys) });
             return StatusCode::OK.into_response();
         } else {
-            return StatusCode::NOT_FOUND.into_response();
+            return (StatusCode::NOT_FOUND, "No such Forwarding Session for this user").into_response();
         }
     }
 }
@@ -266,12 +264,14 @@ pub(crate) async fn supply_secrets(
     path = "/api/v1/accept-secrets",
     tag = "Secrets Forwarding",
     responses(
-        (status=OK, body=u32, description=""),
-        (status=BAD_REQUEST, description="Evil response"),
-        (status=UNAUTHORIZED, description="User email and password do not match records"),
+        (status=OK, body=DiskKeys, description="DiskKeys"),
+        (status=NOT_FOUND, description="No or invalid Forward Session ID"),
+        (status=CONFLICT, description="Secrets have not yet been supplied"),
+        (status=UNAUTHORIZED, description="User email and password do not match records")
     ),
     params(
-        UserAuth
+        UserAuth,
+        ForwardSessionId
     )
 )]
 pub(crate) async fn accept_secrets(
@@ -284,7 +284,7 @@ pub(crate) async fn accept_secrets(
         if secrets_table.contains_key(&user_id) {
             if let Some(ForwardSession { id, disk_keys: disk_keys_o }) = secrets_table.get_mut(&user_id) {
                 if *id != forward_session_id.id {
-                    return StatusCode::BAD_REQUEST.into_response();
+                    return (StatusCode::NOT_FOUND, "Invalid Forwarding Session ID").into_response();
                 }
                 if let Some(disk_keys) = disk_keys_o {
                     let response = (StatusCode::OK, Json(disk_keys)).into_response();
@@ -293,9 +293,9 @@ pub(crate) async fn accept_secrets(
                     return response;
                 }
             }
-            return StatusCode::CONFLICT.into_response();
+            return (StatusCode::CONFLICT, "Secrets have not yet been supplied").into_response();
         } else {
-            return StatusCode::NOT_FOUND.into_response();
+            return (StatusCode::NOT_FOUND, "No such Forwarding Session for this user").into_response();
         }
     }
 }
