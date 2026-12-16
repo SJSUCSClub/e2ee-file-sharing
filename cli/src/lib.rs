@@ -1,9 +1,5 @@
 use std::{
-    collections::VecDeque,
-    error::Error,
-    fs::{self, OpenOptions},
-    io::{self, BufWriter, Read, Write},
-    path::{Path, PathBuf},
+    collections::VecDeque, error::Error, fs::{self, OpenOptions}, io::{self, BufRead, BufWriter, Read, Write}, path::{Path, PathBuf},
 };
 
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE, Engine as _};
@@ -64,16 +60,22 @@ pub fn get_user_info(
 
 /// Request Secrets
 ///
+/// # Arguments
+/// 
 /// * `server_url` - The URL of the server
 /// * `email` - The email of the user
 /// * `password` - The password of the user
 /// * `disk_key_path` - The path to the disk key directory
+/// 
+/// # Returns
+/// 
+/// The forward session ID
 pub fn request_secrets(
     server_url: &str,
     email: &str,
     password: &str,
     disk_key_path: &Path,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<u32, Box<dyn Error>> {
     if disk_key_path.join(email).exists() {
         return Err("This email has already been registered on this machine")?;
     }
@@ -94,14 +96,8 @@ pub fn request_secrets(
             resp.text()?
         )));
     }
-    let forward_session_id = resp.json::<ForwardSessionId>()?.id;
 
-    eprintln!(
-        "Forward Session: {}\nSupply secrets on the old device, enter the same number, then accept secrets on this device.",
-        forward_session_id
-    );
-
-    Ok(())
+    Ok(resp.json::<ForwardSessionId>()?.id)
 }
 
 /// Supply Secrets
@@ -181,9 +177,9 @@ pub fn accept_secrets(
 fn get_forward_session_id_from_stdin_input() -> Result<u32, Box<dyn Error>> {
     eprint!("Enter the Forward Session ID displayed on the other device: ");
     io::stdout().flush().unwrap();
-    let mut inp = [0_u8; 10];
-    io::stdin().read_exact(&mut inp)?;
-    let id: u32 = str::from_utf8(&inp)?.trim().parse()?;
+    let mut inp = String::new();
+    io::stdin().lock().take(10).read_line(&mut inp)?;
+    let id: u32 = inp.trim().parse()?;
     println!();
 
     Ok(id)

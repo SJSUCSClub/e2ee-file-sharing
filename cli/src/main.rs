@@ -114,11 +114,24 @@ fn main() {
         return;
     }
     if let Subcommands::RequestSecrets = args.command {
-        request_secrets(SERVER_URL, &args.email, &password, disk_key_path).unwrap();
+        match request_secrets(SERVER_URL, &args.email, &password, disk_key_path) {
+            Ok(id) => eprintln!("Forward Session: {id}\nSupply secrets on the old device, enter the same number, then accept secrets on this device."),
+            Err(e) => eprintln!("Failed to request secrets: {e}")
+        }
         return;
     }
     if let Subcommands::AcceptSecrets = args.command {
-        accept_secrets(SERVER_URL, &args.email, &password, &disk_key_path).unwrap();
+        match accept_secrets(SERVER_URL, &args.email, &password, &disk_key_path) {
+            Ok(()) => eprintln!("Accepted secrets and wrote to disk"),
+            Err(e) => eprintln!("Failed to accept secrets: {e}")
+        }
+        return;
+    }
+    if let Subcommands::SupplySecrets = args.command { // bro think he part of the team
+        match supply_secrets(SERVER_URL, &args.email, &password, disk_key_path) {
+            Ok(()) => eprintln!("Supplied secrets. Accept secrets on the other device"),
+            Err(e) => eprintln!("Failed to supply secrets: {e}")
+        }
         return;
     }
 
@@ -184,15 +197,9 @@ fn main() {
                 Err(e) => eprintln!("Failed to upload file: {e}"),
             }
         }
-        Subcommands::RequestSecrets => {
-            unreachable!()
-        }
-        Subcommands::SupplySecrets => {
-            supply_secrets(SERVER_URL, &args.email, &password, disk_key_path).unwrap();
-        }
-        Subcommands::AcceptSecrets => {
-            unreachable!()
-        }
+        Subcommands::RequestSecrets => unreachable!(),
+        Subcommands::SupplySecrets => unreachable!(),
+        Subcommands::AcceptSecrets => unreachable!(),
         Subcommands::Register {} => unreachable!(),
     }
 }
