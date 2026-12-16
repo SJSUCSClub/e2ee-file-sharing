@@ -14,7 +14,7 @@ use corelib::client::{
 use models::*;
 use reqwest::StatusCode;
 use rpassword::read_password;
-use rsa::pkcs8::DecodePublicKey;
+use rsa::{pkcs8::DecodePublicKey, rand_core::le::read_u32_into};
 use serde::Serialize;
 use serde_json::json;
 use tungstenite::{Bytes, Message, Utf8Bytes};
@@ -92,7 +92,7 @@ pub fn request_secrets(
     }
     let forward_session_id  = resp.json::<ForwardSessionId>()?.id;
 
-    eprintln!("Forward Session: {}\nSupply secrets on the old device, confirm the numbers are equal, then accept secrets on this device.", forward_session_id);
+    eprintln!("Forward Session: {}\nSupply secrets on the old device, enter the same number, then accept secrets on this device.", forward_session_id);
 
     Ok(())
 }
@@ -108,39 +108,21 @@ pub fn supply_secrets(
     let disk_keys = DiskKeys::new(&personal_key, &kp);
 
     let client = reqwest::blocking::Client::new();
+
+    let id = get_forward_session_id_from_stdin_input()?;
+
     let resp = client
-        .post(format!(
-            "{server_url}/api/v1/supply-secrets-init?user_email={email}&user_password_hash={encoded_password}",
-        ))
-        .send()?;
+    .post(format!(
+        "{server_url}/api/v1/supply-secrets?user_email={email}&user_password_hash={encoded_password}&id={id}",
+    ))
+    .json(&disk_keys.to_json())
+    .send()?;
     if !resp.status().is_success() {
         return Err(Box::from(format!(
             "Server responded to supply secrets with:\nStatus: {}\nResponse: {}",
             resp.status(),
             resp.text()?
         )));
-    }
-    let forward_session_id = resp.json::<ForwardSessionId>()?.id;
-
-    eprintln!("Forward session: {}. Confirm the displayed numbers are the same (y/N)", forward_session_id);
-    io::stdout().flush().unwrap();
-    let mut inp = [b'n'];
-    io::stdin().read_exact(&mut inp).unwrap();
-
-    if inp[0] == b'y' || inp[0] == b'Y' {
-        let resp = client
-        .post(format!(
-            "{server_url}/api/v1/supply-secrets?user_email={email}&user_password_hash={encoded_password}&id={forward_session_id}",
-        ))
-        .json(&disk_keys.to_json())
-        .send()?;
-        if !resp.status().is_success() {
-            return Err(Box::from(format!(
-                "Server responded to supply secrets with:\nStatus: {}\nResponse: {}",
-                resp.status(),
-                resp.text()?
-            )));
-        }
     }
 
     Ok(())
@@ -155,10 +137,12 @@ pub fn accept_secrets(
     let personal_key = PersonalKey::derive(email, password);
     let encoded_password = BASE64_URL_SAFE.encode(personal_key.hash().to_vec());
     
+    let id = get_forward_session_id_from_stdin_input()?;
+
     let client = reqwest::blocking::Client::new();
     let resp = client
         .post(format!(
-            "{server_url}/api/v1/accept-secrets?user_email={email}&user_password_hash={encoded_password}",
+            "{server_url}/api/v1/accept-secrets?user_email={email}&user_password_hash={encoded_password}&id={id}",
         ))
         .send()?;
     if !resp.status().is_success() {
@@ -171,11 +155,19 @@ pub fn accept_secrets(
     let disk_keys: DiskKeys = resp.json()?;
 
     let bytes = postcard::to_stdvec(&disk_keys)?.to_vec();
-
-    eprintln!("tmp: {:?}", bytes);
-
     fs::write(disk_key_path.join(email), bytes)?;
     Ok(())
+}
+
+fn get_forward_session_id_from_stdin_input() -> Result<u32, Box<dyn Error>> {
+    eprint!("Enter the Forward Session ID displayed on the other device: ");
+    io::stdout().flush().unwrap();
+    let mut inp = [0_u8; 10];
+    io::stdin().read_exact(&mut inp)?;
+    let id : u32 = str::from_utf8(&inp)?.trim().parse()?;
+    println!();
+
+    Ok(id)
 }
 
 /// Register a new user

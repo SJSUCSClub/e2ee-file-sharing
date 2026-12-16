@@ -205,7 +205,7 @@ pub(crate) async fn request_secrets(
 ) -> impl IntoResponse {
 
     let mut rng = rand::rng();
-    let forward_session_id = rng.random::<u32>().saturating_sub(1); // u32::MAX is a sentinel value
+    let forward_session_id : u32 = rng.random();
 
     {
         let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
@@ -220,37 +220,6 @@ pub(crate) async fn request_secrets(
     }
 
     (StatusCode::OK, Json(ForwardSessionId{ id: forward_session_id })).into_response()
-}
-
-/// Supply secrets (confirmation)
-#[utoipa::path(
-    post,
-    path = "/api/v1/supply-secrets-init",
-    tag = "Secrets Forwarding",
-    responses(
-        (status=OK, body=u32, description=""),
-        (status=CONFLICT, description="The keys for this user have already been supplied"),
-        (status=UNAUTHORIZED, description="User email and password do not match records"),
-    ),
-    params(
-        UserAuth
-    )
-)]
-pub(crate) async fn supply_secrets_init(
-    Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
-    State(st): State<HandlerState>,
-) -> impl IntoResponse {
-    {
-        let secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
-        if let Some(forward_session) = secrets_table.get(&user_id) {
-            if forward_session.disk_keys.is_some() {
-                return StatusCode::CONFLICT.into_response()
-            }
-            return (StatusCode::OK, Json(ForwardSessionId{ id: forward_session.id })).into_response()
-        } else {
-            return StatusCode::NOT_FOUND.into_response();
-        }
-    }
 }
 
 /// Supply secrets
@@ -276,13 +245,14 @@ pub(crate) async fn supply_secrets(
     {
         let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
         if secrets_table.contains_key(&user_id) {
-            if secrets_table.get(&user_id).unwrap().id != forward_session_id.id {
+            let table_forward_session_id = secrets_table.get(&user_id).unwrap().id;
+            if table_forward_session_id != forward_session_id.id {
                 return StatusCode::BAD_REQUEST.into_response();
             }
             if secrets_table.get(&user_id).unwrap().disk_keys.is_some() {
                 return StatusCode::CONFLICT.into_response();
             }
-            secrets_table.insert(user_id, ForwardSession { id: u32::MAX, disk_keys: Some(disk_keys) });
+            secrets_table.insert(user_id, ForwardSession { id: table_forward_session_id, disk_keys: Some(disk_keys) });
             return StatusCode::OK.into_response();
         } else {
             return StatusCode::NOT_FOUND.into_response();
@@ -307,18 +277,21 @@ pub(crate) async fn supply_secrets(
 pub(crate) async fn accept_secrets(
     Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
     State(st): State<HandlerState>,
+    Query(forward_session_id): Query<ForwardSessionId>
 ) -> impl IntoResponse {
     {
         let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
         if secrets_table.contains_key(&user_id) {
-            if let Some(ForwardSession { id: _, disk_keys: disk_keys_o }) = secrets_table.get_mut(&user_id) {
+            if let Some(ForwardSession { id, disk_keys: disk_keys_o }) = secrets_table.get_mut(&user_id) {
+                if *id != forward_session_id.id {
+                    return StatusCode::BAD_REQUEST.into_response();
+                }
                 if let Some(disk_keys) = disk_keys_o {
                     let response = (StatusCode::OK, Json(disk_keys)).into_response();
                     disk_keys_o.zeroize();
                     secrets_table.remove(&user_id);
                     return response;
                 }
-                return StatusCode::BAD_REQUEST.into_response();
             }
             return StatusCode::CONFLICT.into_response();
         } else {
