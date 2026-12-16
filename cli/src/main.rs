@@ -1,5 +1,7 @@
 use clap::{Parser, Subcommand};
-use cli::{accept_secrets, download, get_user_info, register, request_secrets, supply_secrets, upload};
+use cli::{
+    accept_secrets, download, get_user_info, register, request_secrets, supply_secrets, upload,
+};
 use rpassword::read_password;
 use std::{
     env,
@@ -181,16 +183,16 @@ fn main() {
                 }
                 Err(e) => eprintln!("Failed to upload file: {e}"),
             }
-        },
+        }
         Subcommands::RequestSecrets => {
             unreachable!()
-        },
+        }
         Subcommands::SupplySecrets => {
             supply_secrets(SERVER_URL, &args.email, &password, disk_key_path).unwrap();
-        },
+        }
         Subcommands::AcceptSecrets => {
             unreachable!()
-        },
+        }
         Subcommands::Register {} => unreachable!(),
     }
 }

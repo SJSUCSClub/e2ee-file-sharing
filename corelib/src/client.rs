@@ -222,8 +222,6 @@ impl DiskKeys {
     }
 }
 
-
-
 // In-memory only
 #[derive(PartialEq, Eq, Debug)]
 pub struct GroupKey {

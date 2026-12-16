@@ -14,7 +14,7 @@ use corelib::client::{
 use models::*;
 use reqwest::StatusCode;
 use rpassword::read_password;
-use rsa::{pkcs8::DecodePublicKey};
+use rsa::pkcs8::DecodePublicKey;
 use tungstenite::{Bytes, Message, Utf8Bytes};
 
 /// Decrypts the user's private key and fetches their user info from the server
@@ -63,7 +63,7 @@ pub fn get_user_info(
 }
 
 /// Request Secrets
-/// 
+///
 /// * `server_url` - The URL of the server
 /// * `email` - The email of the user
 /// * `password` - The password of the user
@@ -80,7 +80,7 @@ pub fn request_secrets(
 
     let personal_key = PersonalKey::derive(email, password);
     let encoded_password = BASE64_URL_SAFE.encode(personal_key.hash().to_vec());
-    
+
     let client = reqwest::blocking::Client::new();
     let resp = client
         .post(format!(
@@ -94,15 +94,18 @@ pub fn request_secrets(
             resp.text()?
         )));
     }
-    let forward_session_id  = resp.json::<ForwardSessionId>()?.id;
+    let forward_session_id = resp.json::<ForwardSessionId>()?.id;
 
-    eprintln!("Forward Session: {}\nSupply secrets on the old device, enter the same number, then accept secrets on this device.", forward_session_id);
+    eprintln!(
+        "Forward Session: {}\nSupply secrets on the old device, enter the same number, then accept secrets on this device.",
+        forward_session_id
+    );
 
     Ok(())
 }
 
 /// Supply Secrets
-/// 
+///
 /// * `server_url` - The URL of the server
 /// * `email` - The email of the user
 /// * `password` - The password of the user
@@ -139,7 +142,7 @@ pub fn supply_secrets(
 }
 
 /// Accept Secrets
-/// 
+///
 /// * `server_url` - The URL of the server
 /// * `email` - The email of the user
 /// * `password` - The password of the user
@@ -152,7 +155,7 @@ pub fn accept_secrets(
 ) -> Result<(), Box<dyn Error>> {
     let personal_key = PersonalKey::derive(email, password);
     let encoded_password = BASE64_URL_SAFE.encode(personal_key.hash().to_vec());
-    
+
     let id = get_forward_session_id_from_stdin_input()?;
 
     let client = reqwest::blocking::Client::new();
@@ -180,7 +183,7 @@ fn get_forward_session_id_from_stdin_input() -> Result<u32, Box<dyn Error>> {
     io::stdout().flush().unwrap();
     let mut inp = [0_u8; 10];
     io::stdin().read_exact(&mut inp)?;
-    let id : u32 = str::from_utf8(&inp)?.trim().parse()?;
+    let id: u32 = str::from_utf8(&inp)?.trim().parse()?;
     println!();
 
     Ok(id)

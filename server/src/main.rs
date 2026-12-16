@@ -4,8 +4,8 @@ mod db;
 
 use api::{HandlerState, connection_task};
 use axum::middleware;
-use std::{collections::HashMap, env};
 use std::sync::Arc;
+use std::{collections::HashMap, env};
 use tower_http::trace::TraceLayer;
 use tracing::Level;
 
@@ -44,7 +44,7 @@ async fn main() {
         new_db: Arc::new(Box::new(move || {
             Database::open(&db_filename).expect("Failed to open database")
         })),
-        secrets_sharing: Arc::new(std::sync::Mutex::new(HashMap::new()))
+        secrets_sharing: Arc::new(std::sync::Mutex::new(HashMap::new())),
     };
     let _ = tokio::spawn(connection_task(db, rx));
 
