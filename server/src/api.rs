@@ -10,11 +10,15 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE, Engine as _};
-use corelib::server::{make_salt, salt_password};
+use corelib::{
+    client::DiskKeys,
+    server::{make_salt, salt_password},
+};
 use models::*;
+use rand::RngExt;
 use serde::Deserialize;
-use std::cell::RefCell;
 use std::sync::Arc;
+use std::{cell::RefCell, collections::HashMap, sync::Mutex};
 use tokio::{
     fs::OpenOptions,
     io::AsyncWriteExt,
@@ -25,6 +29,7 @@ use tokio::{
 };
 use tokio_util::io::ReaderStream;
 use tower_governor::{errors::GovernorError, key_extractor::KeyExtractor};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::db::{self, Database};
 
@@ -43,6 +48,7 @@ pub(crate) struct HandlerState {
     pub tx: Sender<DatabaseCommand>,
     pub upload_directory: String,
     pub new_db: Arc<Box<dyn Fn() -> Database + Send + Sync>>,
+    pub secrets_sharing: Arc<Mutex<HashMap<i64, ForwardSession>>>, // user_id -> (forward_session, secret)
 }
 
 impl HandlerState {
@@ -62,6 +68,12 @@ impl HandlerState {
             callback(&db)
         })
     }
+}
+
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub(crate) struct ForwardSession {
+    pub id: u32,
+    pub disk_keys: Option<DiskKeys>,
 }
 
 // task thread that manages a connection
@@ -169,6 +181,178 @@ pub(crate) async fn user_auth(
         .extensions_mut()
         .insert(UserAuthExtension { user_id });
     next.run(request).await
+}
+
+// ==============================
+// Secrets Forwarding
+// ==============================
+
+/// Request secrets
+#[utoipa::path(
+    post,
+    path = "/api/v1/request-secrets",
+    tag = "Secrets Forwarding",
+    responses(
+        (status=OK, body=ForwardSessionId, description="Forwarding Session ID"),
+        (status=CONFLICT, description="A Forwarding Session has already been started for this user"),
+        (status=UNAUTHORIZED, description="User email and password do not match records")
+    ),
+    params(
+        UserAuth
+    )
+)]
+pub(crate) async fn request_secrets(
+    Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
+    State(st): State<HandlerState>,
+) -> impl IntoResponse {
+    let mut rng = rand::rng();
+    let forward_session_id: u32 = rng.random();
+
+    {
+        let mut secrets_table = st
+            .secrets_sharing
+            .lock()
+            .expect("Couldn't lock secrets forwarding table");
+        if secrets_table.get(&user_id).is_some() {
+            return (
+                StatusCode::CONFLICT,
+                "A Forwarding Session has already been started for this user",
+            )
+                .into_response();
+        }
+        secrets_table.insert(
+            user_id,
+            ForwardSession {
+                id: forward_session_id,
+                disk_keys: None,
+            },
+        );
+    }
+
+    (
+        StatusCode::OK,
+        Json(ForwardSessionId {
+            id: forward_session_id,
+        }),
+    )
+        .into_response()
+}
+
+/// Supply secrets
+#[utoipa::path(
+    post,
+    path = "/api/v1/supply-secrets",
+    tag = "Secrets Forwarding",
+    responses(
+        (status=OK, description=""),
+        (status=NOT_FOUND, description="No or invalid Forward Session ID"),
+        (status=CONFLICT, description="Secrets for this Forwarding Session have already been supplied"),
+        (status=UNAUTHORIZED, description="User email and password do not match records")
+    ),
+    params(
+        UserAuth,
+        ForwardSessionId
+    ),
+    request_body=DiskKeys
+)]
+pub(crate) async fn supply_secrets(
+    Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
+    State(st): State<HandlerState>,
+    Query(forward_session_id): Query<ForwardSessionId>,
+    Json(mut disk_keys): Json<DiskKeys>,
+) -> impl IntoResponse {
+    {
+        let mut secrets_table = st
+            .secrets_sharing
+            .lock()
+            .expect("Couldn't lock secrets forwarding table");
+        if secrets_table.contains_key(&user_id) {
+            let table_forward_session_id = secrets_table.get(&user_id).unwrap().id;
+            if table_forward_session_id != forward_session_id.id {
+                disk_keys.zeroize();
+                return (StatusCode::NOT_FOUND, "Invalid Forwarding Session ID").into_response();
+            }
+            if secrets_table.get(&user_id).unwrap().disk_keys.is_some() {
+                disk_keys.zeroize();
+                return (
+                    StatusCode::CONFLICT,
+                    "Secrets for this Forwarding Session have already been supplied",
+                )
+                    .into_response();
+            }
+            secrets_table.insert(
+                user_id,
+                ForwardSession {
+                    id: table_forward_session_id,
+                    disk_keys: Some(disk_keys),
+                },
+            );
+            return StatusCode::OK.into_response();
+        } else {
+            disk_keys.zeroize();
+            return (
+                StatusCode::NOT_FOUND,
+                "No such Forwarding Session for this user",
+            )
+                .into_response();
+        }
+    }
+}
+
+/// Accept secrets
+#[utoipa::path(
+    post,
+    path = "/api/v1/accept-secrets",
+    tag = "Secrets Forwarding",
+    responses(
+        (status=OK, body=DiskKeys, description="DiskKeys"),
+        (status=NOT_FOUND, description="No or invalid Forward Session ID"),
+        (status=CONFLICT, description="Secrets have not yet been supplied"),
+        (status=UNAUTHORIZED, description="User email and password do not match records")
+    ),
+    params(
+        UserAuth,
+        ForwardSessionId
+    )
+)]
+pub(crate) async fn accept_secrets(
+    Extension(UserAuthExtension { user_id }): Extension<UserAuthExtension>,
+    State(st): State<HandlerState>,
+    Query(forward_session_id): Query<ForwardSessionId>,
+) -> impl IntoResponse {
+    {
+        let mut secrets_table = st
+            .secrets_sharing
+            .lock()
+            .expect("Couldn't lock secrets forwarding table");
+        if secrets_table.contains_key(&user_id) {
+            if let Some(ForwardSession {
+                id,
+                disk_keys: disk_keys_o,
+            }) = secrets_table.get_mut(&user_id)
+            {
+                if *id != forward_session_id.id {
+                    return (StatusCode::NOT_FOUND, "Invalid Forwarding Session ID")
+                        .into_response();
+                }
+                if let Some(disk_keys) = disk_keys_o {
+                    let response = (StatusCode::OK, Json(disk_keys)).into_response();
+                    disk_keys_o.zeroize();
+                    secrets_table
+                        .remove(&user_id)
+                        .expect("Could not remove `secrets_table` entry");
+                    return response;
+                }
+            }
+            return (StatusCode::CONFLICT, "Secrets have not yet been supplied").into_response();
+        } else {
+            return (
+                StatusCode::NOT_FOUND,
+                "No such Forwarding Session for this user",
+            )
+                .into_response();
+        }
+    }
 }
 
 // ==============================
@@ -992,6 +1176,7 @@ mod tests {
             tx,
             upload_directory: upload_directory.to_string(),
             new_db: Arc::new(Box::new(move || Database::open(&db_path).unwrap())),
+            secrets_sharing: Arc::new(Mutex::new(HashMap::new())),
         };
 
         (db_for_test_harness, state)
@@ -1088,6 +1273,178 @@ mod tests {
         let extracted = UserEmailExtractor.extract(&request).unwrap();
 
         assert_eq!(extracted, "alice.smith@example.com");
+    }
+
+    // ==============================
+    // Secrets Forwarding endpoints
+    // ==============================
+
+    fn setup_secrets_forwarding_test() -> (Database, HandlerState, Router, String) {
+        let (db, state) = setup_http_server("");
+        let salt = make_salt();
+        let user_password_hash = b"forwarding-test-password-hash";
+        let server_password_hash = salt_password(user_password_hash, &salt);
+        let encoded_password_hash = BASE64_URL_SAFE.encode(user_password_hash);
+        db.conn.execute(
+                "INSERT INTO users (email, password_hash, salt, pk_pub) VALUES ('test@test.com', ?, ?, X'00');",
+                params![server_password_hash, salt],
+            ).unwrap();
+
+        let app = Router::new()
+            .route(
+                "/request-secrets",
+                authenticated(&state, post(request_secrets)),
+            )
+            .route(
+                "/supply-secrets",
+                authenticated(&state, post(supply_secrets)),
+            )
+            .route(
+                "/accept-secrets",
+                authenticated(&state, post(accept_secrets)),
+            )
+            .with_state(state.clone());
+        let auth = format!("user_email=test@test.com&user_password_hash={encoded_password_hash}");
+        (db, state, app, auth)
+    }
+
+    // helper to make some test keys
+    fn forwarding_keys(val: u8) -> serde_json::Value {
+        json!({
+            "nonce": vec![val; 12],
+            "pk_pub": "test public key",
+            "pk_priv_prot": vec![val; 32],
+        })
+    }
+
+    async fn forwarding_request(
+        app: &mut Router,
+        auth: &str,
+        endpoint: &str,
+        id: Option<u32>,
+        keys: Option<&serde_json::Value>,
+    ) -> Response {
+        let mut uri = format!("/{endpoint}?{auth}");
+        if let Some(id) = id {
+            uri.push_str(&format!("&id={id}"));
+        }
+        let builder = Request::builder().method("POST").uri(uri);
+        let request = match keys {
+            Some(keys) => builder
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(keys).unwrap()))
+                .unwrap(),
+            None => builder.body(Body::empty()).unwrap(),
+        };
+        ServiceExt::<Request<Body>>::ready(app)
+            .await
+            .unwrap()
+            .call(request)
+            .await
+            .unwrap()
+    }
+
+    async fn start_forwarding_session(app: &mut Router, auth: &str) -> u32 {
+        let response = forwarding_request(app, auth, "request-secrets", None, None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        from_slice::<ForwardSessionId>(&body).unwrap().id
+    }
+
+    #[tokio::test]
+    async fn test_secrets_forwarding_happy() {
+        let (_db, state, mut app, auth) = setup_secrets_forwarding_test();
+        let id = start_forwarding_session(&mut app, &auth).await;
+        let keys = forwarding_keys(1);
+
+        let response =
+            forwarding_request(&mut app, &auth, "supply-secrets", Some(id), Some(&keys)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = forwarding_request(&mut app, &auth, "accept-secrets", Some(id), None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let received: DiskKeys = from_slice(&body).unwrap();
+        assert_eq!(received.to_json(), keys);
+        assert!(state.secrets_sharing.lock().unwrap().is_empty());
+
+        // Acceptance consumes the session, so this user can start another one.
+        start_forwarding_session(&mut app, &auth).await;
+    }
+
+    #[tokio::test]
+    async fn test_secrets_forwarding_second_supplier_conflicts() {
+        let (_db, _state, mut app, auth) = setup_secrets_forwarding_test();
+        let id = start_forwarding_session(&mut app, &auth).await;
+        let first_keys = forwarding_keys(1);
+        let second_keys = forwarding_keys(2);
+
+        let response = forwarding_request(
+            &mut app,
+            &auth,
+            "supply-secrets",
+            Some(id),
+            Some(&first_keys),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = forwarding_request(
+            &mut app,
+            &auth,
+            "supply-secrets",
+            Some(id),
+            Some(&second_keys),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            &body[..],
+            b"Secrets for this Forwarding Session have already been supplied"
+        );
+
+        // The rejected supplier shouldn't overwrite the first supplier's payload.
+        let response = forwarding_request(&mut app, &auth, "accept-secrets", Some(id), None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let received: DiskKeys = from_slice(&body).unwrap();
+        assert_eq!(received.to_json(), first_keys);
+    }
+
+    #[tokio::test]
+    async fn test_secrets_forwarding_wrong_session_id() {
+        let (_db, state, mut app, auth) = setup_secrets_forwarding_test();
+        let id = start_forwarding_session(&mut app, &auth).await;
+        let wrong_id = id.wrapping_add(1);
+        let keys = forwarding_keys(1);
+
+        let response = forwarding_request(
+            &mut app,
+            &auth,
+            "supply-secrets",
+            Some(wrong_id),
+            Some(&keys),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], b"Invalid Forwarding Session ID");
+        {
+            let sessions = state.secrets_sharing.lock().unwrap();
+            assert_eq!(sessions.len(), 1);
+            let session = sessions.values().next().unwrap();
+            assert_eq!(session.id, id);
+            assert!(session.disk_keys.is_none());
+        }
+
+        // The same authenticated user can still supply to the correct session.
+        let response =
+            forwarding_request(&mut app, &auth, "supply-secrets", Some(id), Some(&keys)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = forwarding_request(&mut app, &auth, "accept-secrets", Some(id), None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let received: DiskKeys = from_slice(&body).unwrap();
+        assert_eq!(received.to_json(), keys);
     }
 
     // ==============================

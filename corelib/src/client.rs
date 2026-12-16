@@ -12,6 +12,8 @@ use rsa::{
 use rsa::{RsaPrivateKey, RsaPublicKey, pkcs8};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, digest::generic_array::GenericArray};
+use utoipa::ToSchema;
+use zeroize::Zeroize;
 
 /// AES-256 key size in bytes. Same as [Aes256Gcm::key_size].
 const PERSONAL_KEY_LEN: usize = 32;
@@ -145,7 +147,7 @@ impl PkKeyPair {
 }
 
 /// On-disk storage format.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema, Zeroize)]
 pub struct DiskKeys {
     nonce: Vec<u8>,        // 12 bytes
     pk_pub: String,        // pem
@@ -209,6 +211,14 @@ impl DiskKeys {
             pkpub: DecodePublicKey::from_public_key_pem(&self.pk_pub).unwrap(),
             pkpriv: DecodePrivateKey::from_pkcs8_pem(&String::from_utf8(buffer).unwrap()).unwrap(),
         }
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "nonce": self.nonce,
+            "pk_pub": &self.pk_pub,
+            "pk_priv_prot": &self.pk_priv_prot,
+        })
     }
 }
 

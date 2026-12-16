@@ -2,7 +2,7 @@ use std::{
     collections::VecDeque,
     error::Error,
     fs::{self, OpenOptions},
-    io::{self, BufWriter, Read, Write},
+    io::{self, BufRead, BufWriter, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -60,6 +60,133 @@ pub fn get_user_info(
     let info: UserId = resp.json()?;
     let user_id = info.user_id;
     Ok((kp, encoded_password, user_id))
+}
+
+/// Request Secrets
+///
+/// # Arguments
+///
+/// * `server_url` - The URL of the server
+/// * `email` - The email of the user
+/// * `password` - The password of the user
+/// * `disk_key_path` - The path to the disk key directory
+///
+/// # Returns
+///
+/// The forward session ID
+pub fn request_secrets(
+    server_url: &str,
+    email: &str,
+    password: &str,
+    disk_key_path: &Path,
+) -> Result<u32, Box<dyn Error>> {
+    if disk_key_path.join(email).exists() {
+        return Err("This email has already been registered on this machine")?;
+    }
+
+    let personal_key = PersonalKey::derive(email, password);
+    let encoded_password = BASE64_URL_SAFE.encode(personal_key.hash().to_vec());
+
+    let client = reqwest::blocking::Client::new();
+    let resp = client
+        .post(format!(
+            "{server_url}/api/v1/request-secrets?user_email={email}&user_password_hash={encoded_password}",
+        ))
+        .send()?;
+    if !resp.status().is_success() {
+        return Err(Box::from(format!(
+            "Server responded to request secrets with:\nStatus: {}\nResponse: {}",
+            resp.status(),
+            resp.text()?
+        )));
+    }
+
+    Ok(resp.json::<ForwardSessionId>()?.id)
+}
+
+/// Supply Secrets
+///
+/// * `server_url` - The URL of the server
+/// * `email` - The email of the user
+/// * `password` - The password of the user
+/// * `disk_key_path` - The path to the disk key directory
+pub fn supply_secrets(
+    server_url: &str,
+    email: &str,
+    password: &str,
+    disk_key_path: &Path,
+) -> Result<(), Box<dyn Error>> {
+    let (kp, encoded_password, _) = get_user_info(server_url, email, password, disk_key_path)?;
+    let personal_key = PersonalKey::derive(email, password);
+    let disk_keys = DiskKeys::new(&personal_key, &kp);
+
+    let client = reqwest::blocking::Client::new();
+
+    let id = get_forward_session_id_from_stdin_input()?;
+
+    let resp = client
+    .post(format!(
+        "{server_url}/api/v1/supply-secrets?user_email={email}&user_password_hash={encoded_password}&id={id}",
+    ))
+    .json(&disk_keys.to_json())
+    .send()?;
+    if !resp.status().is_success() {
+        return Err(Box::from(format!(
+            "Server responded to supply secrets with:\nStatus: {}\nResponse: {}",
+            resp.status(),
+            resp.text()?
+        )));
+    }
+
+    Ok(())
+}
+
+/// Accept Secrets
+///
+/// * `server_url` - The URL of the server
+/// * `email` - The email of the user
+/// * `password` - The password of the user
+/// * `disk_key_path` - The path to the disk key directory
+pub fn accept_secrets(
+    server_url: &str,
+    email: &str,
+    password: &str,
+    disk_key_path: &Path,
+) -> Result<(), Box<dyn Error>> {
+    let personal_key = PersonalKey::derive(email, password);
+    let encoded_password = BASE64_URL_SAFE.encode(personal_key.hash().to_vec());
+
+    let id = get_forward_session_id_from_stdin_input()?;
+
+    let client = reqwest::blocking::Client::new();
+    let resp = client
+        .post(format!(
+            "{server_url}/api/v1/accept-secrets?user_email={email}&user_password_hash={encoded_password}&id={id}",
+        ))
+        .send()?;
+    if !resp.status().is_success() {
+        return Err(Box::from(format!(
+            "Server responded to request secrets with:\nStatus: {}\nResponse: {}",
+            resp.status(),
+            resp.text()?
+        )));
+    }
+    let disk_keys: DiskKeys = resp.json()?;
+
+    let bytes = postcard::to_stdvec(&disk_keys)?.to_vec();
+    fs::write(disk_key_path.join(email), bytes)?;
+    Ok(())
+}
+
+fn get_forward_session_id_from_stdin_input() -> Result<u32, Box<dyn Error>> {
+    eprint!("Enter the Forward Session ID displayed on the other device: ");
+    io::stdout().flush().unwrap();
+    let mut inp = String::new();
+    io::stdin().lock().take(10).read_line(&mut inp)?;
+    let id: u32 = inp.trim().parse()?;
+    println!();
+
+    Ok(id)
 }
 
 /// Register a new user
