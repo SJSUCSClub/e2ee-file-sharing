@@ -1,5 +1,9 @@
 use std::{
-    collections::VecDeque, error::Error, fs::{self, OpenOptions}, io::{self, BufRead, BufWriter, Read, Write}, path::{Path, PathBuf},
+    collections::VecDeque,
+    error::Error,
+    fs::{self, OpenOptions},
+    io::{self, BufRead, BufWriter, Read, Write},
+    path::{Path, PathBuf},
 };
 
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE, Engine as _};
@@ -61,14 +65,14 @@ pub fn get_user_info(
 /// Request Secrets
 ///
 /// # Arguments
-/// 
+///
 /// * `server_url` - The URL of the server
 /// * `email` - The email of the user
 /// * `password` - The password of the user
 /// * `disk_key_path` - The path to the disk key directory
-/// 
+///
 /// # Returns
-/// 
+///
 /// The forward session ID
 pub fn request_secrets(
     server_url: &str,

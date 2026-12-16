@@ -115,22 +115,25 @@ fn main() {
     }
     if let Subcommands::RequestSecrets = args.command {
         match request_secrets(SERVER_URL, &args.email, &password, disk_key_path) {
-            Ok(id) => eprintln!("Forward Session: {id}\nSupply secrets on the old device, enter the same number, then accept secrets on this device."),
-            Err(e) => eprintln!("Failed to request secrets: {e}")
+            Ok(id) => eprintln!(
+                "Forward Session: {id}\nSupply secrets on the old device, enter the same number, then accept secrets on this device."
+            ),
+            Err(e) => eprintln!("Failed to request secrets: {e}"),
         }
         return;
     }
     if let Subcommands::AcceptSecrets = args.command {
         match accept_secrets(SERVER_URL, &args.email, &password, &disk_key_path) {
             Ok(()) => eprintln!("Accepted secrets and wrote to disk"),
-            Err(e) => eprintln!("Failed to accept secrets: {e}")
+            Err(e) => eprintln!("Failed to accept secrets: {e}"),
         }
         return;
     }
-    if let Subcommands::SupplySecrets = args.command { // bro think he part of the team
+    // bro think he part of the team
+    if let Subcommands::SupplySecrets = args.command {
         match supply_secrets(SERVER_URL, &args.email, &password, disk_key_path) {
             Ok(()) => eprintln!("Supplied secrets. Accept secrets on the other device"),
-            Err(e) => eprintln!("Failed to supply secrets: {e}")
+            Err(e) => eprintln!("Failed to supply secrets: {e}"),
         }
         return;
     }
