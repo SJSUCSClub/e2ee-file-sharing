@@ -14,9 +14,7 @@ use corelib::client::{
 use models::*;
 use reqwest::StatusCode;
 use rpassword::read_password;
-use rsa::{pkcs8::DecodePublicKey, rand_core::le::read_u32_into};
-use serde::Serialize;
-use serde_json::json;
+use rsa::{pkcs8::DecodePublicKey};
 use tungstenite::{Bytes, Message, Utf8Bytes};
 
 /// Decrypts the user's private key and fetches their user info from the server
@@ -64,6 +62,12 @@ pub fn get_user_info(
     Ok((kp, encoded_password, user_id))
 }
 
+/// Request Secrets
+/// 
+/// * `server_url` - The URL of the server
+/// * `email` - The email of the user
+/// * `password` - The password of the user
+/// * `disk_key_path` - The path to the disk key directory
 pub fn request_secrets(
     server_url: &str,
     email: &str,
@@ -97,13 +101,19 @@ pub fn request_secrets(
     Ok(())
 }
 
+/// Supply Secrets
+/// 
+/// * `server_url` - The URL of the server
+/// * `email` - The email of the user
+/// * `password` - The password of the user
+/// * `disk_key_path` - The path to the disk key directory
 pub fn supply_secrets(
     server_url: &str,
     email: &str,
     password: &str,
     disk_key_path: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    let (kp, encoded_password, user_id) = get_user_info(server_url, email, password, disk_key_path)?;
+    let (kp, encoded_password, _) = get_user_info(server_url, email, password, disk_key_path)?;
     let personal_key = PersonalKey::derive(email, password);
     let disk_keys = DiskKeys::new(&personal_key, &kp);
 
@@ -128,6 +138,12 @@ pub fn supply_secrets(
     Ok(())
 }
 
+/// Accept Secrets
+/// 
+/// * `server_url` - The URL of the server
+/// * `email` - The email of the user
+/// * `password` - The password of the user
+/// * `disk_key_path` - The path to the disk key directory
 pub fn accept_secrets(
     server_url: &str,
     email: &str,

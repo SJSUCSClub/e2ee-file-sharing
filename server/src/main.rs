@@ -4,7 +4,6 @@ mod db;
 
 use api::{HandlerState, connection_task};
 use axum::middleware;
-use tokio::sync::Mutex;
 use std::{collections::HashMap, env};
 use std::sync::Arc;
 use tower_http::trace::TraceLayer;

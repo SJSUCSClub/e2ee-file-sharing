@@ -14,7 +14,6 @@ use corelib::{client::DiskKeys, server::{make_salt, salt_password}};
 use models::*;
 use rand::RngExt;
 use serde::Deserialize;
-use utoipa::ToSchema;
 use zeroize::Zeroize;
 use std::{cell::RefCell, collections::HashMap, sync::Mutex};
 use std::sync::Arc;
@@ -1054,7 +1053,7 @@ mod tests {
     use http_body_util::BodyExt;
     use rusqlite::params;
     use serde_json::{from_slice, json};
-    use std::{hash::Hash, sync::atomic::AtomicUsize};
+    use std::{sync::atomic::AtomicUsize};
     use std::{fs, vec};
     use tower::{Service, ServiceExt};
 
