@@ -205,7 +205,7 @@ pub(crate) async fn request_secrets(
 ) -> impl IntoResponse {
 
     let mut rng = rand::rng();
-    let forward_session_id = rng.random::<u32>();
+    let forward_session_id = rng.random::<u32>().saturating_sub(1); // u32::MAX is a sentinel value
 
     {
         let mut secrets_table = st.secrets_sharing.lock().expect("Couldn't lock secrets forwarding table");
